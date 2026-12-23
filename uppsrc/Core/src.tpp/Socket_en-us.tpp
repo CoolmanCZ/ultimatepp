@@ -351,7 +351,12 @@ usually used on accepting sockets.)&]
 ServerNameIndication]([@(0.0.255) const]_[_^Upp`:`:String^ String][@(0.0.255) `&]_[*@3 na
 me])&]
 [s2;%% Sets [^https`:`/`/cs`.wikipedia`.org`/wiki`/Server`_Name`_Indication^ SNI] 
-for SSL connection.&]
+for SSL connection. It is also the name (or the IP address) for 
+which the certificate of the server has to be issued. A client 
+has to call it before StartSSL, otherwise StartSSL fails (HttpRequest, 
+WebSocket, Smtp and Pop3 do it on their own). The certificate 
+has to be issued by an authority trusted by the system or set 
+by SSLCAcert.&]
 [s3;%% &]
 [s4;%% &]
 [s5;:Socket`:`:GetSSLInfo`(`)const: [@(0.0.255) const]_[_^topic`:`/`/Core`/src`/TcpSocket`$en`-us`#SSLInfo`:`:struct^ S

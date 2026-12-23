@@ -213,6 +213,7 @@ bool Pop3::Login()
 			throw Exc(GetErrorDesc());
 		LLOG(Format(t_("Opening connection to %s:%d."), host, port));
 		if(ssl) {
+			SSLServerNameIndication(host);
 			if(!StartSSL())
 				throw Exc(t_("Couldn't start SSL session."));
 			LLOG(t_("SSL session successfully started."));

@@ -36,13 +36,17 @@ SMTPS (using SSL), and 587 for SMTPS (using STARTTLS).&]
 [s4; &]
 [s5;:Smtp`:`:SSL`(bool`):%- [_^Smtp^ Smtp][@(0.0.255) `&]_[* SSL]([@(0.0.255) bool]_[*@3 b]_`=_
 [@(0.0.255) true])&]
-[s2; Activates SMTPS mode (using SSL). &]
+[s2; Activates SMTPS mode (using SSL). The certificate of the server 
+has to be issued for the name set by Host by an authority trusted 
+by the system (or set by SSLCAcert), otherwise Send fails.&]
 [s6; Requires Core/SSL package.&]
 [s3; &]
 [s4;%- &]
 [s5;:Upp`:`:Smtp`:`:StartTLS`(bool`):%- [_^Upp`:`:Smtp^ Smtp][@(0.0.255) `&]_[* StartTLS]([@(0.0.255) b
 ool]_[*@3 b]_`=_[@(0.0.255) true])&]
-[s2; Activates SMTPS mode (using STARTTLS). &]
+[s2; Activates SMTPS mode (using STARTTLS). The certificate of the 
+server is checked as with SSL. Send fails if the server does 
+not support STARTTLS.&]
 [s6; Requires Core/SSL package.&]
 [s3; &]
 [s4;%- &]
@@ -82,7 +86,8 @@ onst]_[_^String^ String][@(0.0.255) `&]_[*@3 email], [@(0.0.255) const]_[_^Strin
 [s5;:Smtp`:`:Bcc`(const String`&`,const String`&`):%- [_^Smtp^ Smtp][@(0.0.255) `&]_[* Bcc](
 [@(0.0.255) const]_[_^String^ String][@(0.0.255) `&]_[*@3 email], [@(0.0.255) const]_[_^String^ S
 tring][@(0.0.255) `&]_[*@3 name]_`=_Null)&]
-[s2; Same as To([%-*@3 email], [%-*@3 name], Smtp`::BCC).&]
+[s2; Same as To([%-*@3 email], [%-*@3 name], Smtp`::BCC). The address 
+is not written into the message.&]
 [s3; &]
 [s4; &]
 [s5;:Smtp`:`:ReplyTo`(const String`&`,const String`&`):%- [_^Smtp^ Smtp][@(0.0.255) `&]_[* R
@@ -155,7 +160,9 @@ called.&]
 tring][@(0.0.255) `&]_[*@3 message])&]
 [s2; Send the raw message in RFC`-822 format. Note that sender and 
 recipient of message has to be defined using From, To methods 
-even as they are contained in message.&]
+even as they are contained in message. Ends of lines are converted 
+to CRLF and a dot at the start of a line is doubled as required 
+by SMTP.&]
 [s3; &]
 [s4; &]
 [s5;:Smtp`:`:Send`(`):%- [@(0.0.255) bool]_[* Send]()&]

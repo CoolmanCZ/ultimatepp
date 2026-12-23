@@ -1,4 +1,5 @@
 #include "SSL.h"
+#include <openssl/x509v3.h>
 
 #define LLOG(x)  // DLOG(x)
 
@@ -17,6 +18,8 @@ struct TcpSocket::SSLImp : TcpSocket::SSL {
 	::SSL         *ssl;
 	SslCertificate cert;
 
+	bool           SetTrust();
+	bool           SetServerName();
 	int            GetErrorCode(int res);
 	String         GetErrorText(int code) const;
 	void           SetSSLError(const char *context);
@@ -96,6 +99,9 @@ void TcpSocket::SSLImp::SetSSLResError(const char *context, int res)
 		ERR_error_string(err, h);
 		txt << "; " << h;
 	}
+	long verify = SSL_get_verify_result(ssl);
+	if(verify != X509_V_OK)
+		txt << "; " << X509_verify_cert_error_string(verify);
 	socket.SetSockError(context, code, txt);
 }
 
@@ -122,6 +128,40 @@ void SslContext::Clear()
 	}
 }
 
+// Whose certificates are accepted: the own CA if it is given (a server then requires the
+// certificate of the client), otherwise a client uses the CAs of the system. Has to be called
+// before SSL_new(), which copies the verify mode of the context.
+bool TcpSocket::SSLImp::SetTrust()
+{
+	if(socket.ca_cert.GetCount()) {
+		context.VerifyPeer(true, 10);
+		if(socket.mode == ACCEPT)
+			SSL_CTX_set_verify(context, SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+		return context.UseCAcert(socket.ca_cert, socket.asn1);
+	}
+	if(socket.mode == CONNECT) {
+		context.VerifyPeer(true, 10);
+		return SSL_CTX_set_default_verify_paths(context) == 1;
+	}
+	return true;
+}
+
+// The certificate of the server has to be issued for the name (or the IP address) which the
+// client asked for, otherwise any valid certificate would do
+bool TcpSocket::SSLImp::SetServerName()
+{
+	String name = socket.sni;
+	if(name.EndsWith(".")) // the absolute form of a DNS name, certificates and SNI do not use it
+		name.TrimLast();
+	if(!*~name) // OpenSSL would not check an empty name
+		return false;
+	// Older versions of OpenSSL parse also "10.0.0.1.example.com" as an IP address
+	if(name.Find(':') >= 0 || strspn(~name, "0123456789.") == (size_t)name.GetCount())
+		return X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), ~name) == 1; // not allowed in SNI
+	SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+	return SSL_set1_host(ssl, ~name) == 1 && SSL_set_tlsext_host_name(ssl, ~name) == 1;
+}
+
 bool TcpSocket::SSLImp::Start()
 {
 	LLOG("SSL Start");
@@ -143,15 +183,24 @@ bool TcpSocket::SSLImp::Start()
 
 	if(socket.cert.GetCount())
 		context.UseCertificate(socket.cert, socket.pkey, socket.asn1);
+	if(!SetTrust()) {
+		SetSSLError("Start: SSL CA certificates");
+		return false;
+	}
 	if(!(ssl = SSL_new(context))) {
 		SetSSLError("Start: SSL_new");
 		return false;
 	}
 
-	if(socket.sni.GetCount()) {
-		Buffer<char> h(socket.sni.GetCount() + 1);
-		strcpy(~h, ~socket.sni);
-		SSL_set_tlsext_host_name(ssl, h);
+	if(socket.mode == CONNECT) {
+		if(socket.sni.IsEmpty()) {
+			socket.SetSockError("Start: SSL server name", -1, "The name is not set (SSLServerNameIndication)");
+			return false;
+		}
+		if(!SetServerName()) {
+			SetSSLError("Start: SSL server name");
+			return false;
+		}
 	}
 
 	if(!SSL_set_fd(ssl, (int)socket.GetSOCKET())) {
@@ -159,17 +208,13 @@ bool TcpSocket::SSLImp::Start()
 		return false;
 	}
 	
-	if(socket.ca_cert.GetCount())
-	{
-	    context.VerifyPeer(true);
-	    context.UseCAcert(socket.ca_cert, socket.asn1);
-	}
-	
 	return true;
 }
 
 dword TcpSocket::SSLImp::Handshake()
 {
+	if(socket.IsError()) // keep the reason of the failure
+		return 0;
 	int res;
 	ERR_clear_error();
 	if(socket.mode == ACCEPT)
@@ -198,6 +243,7 @@ dword TcpSocket::SSLImp::Handshake()
 	cert.Set(SSL_get_peer_certificate(ssl));
 	SSLInfo& f = socket.sslinfo.Create();
 	f.cipher = SSL_get_cipher(ssl);
+	f.cert_avail = f.cert_verified = false;
 	if(!cert.IsEmpty()) {
 		f.cert_avail = true;
 		f.cert_subject = cert.GetSubjectName();

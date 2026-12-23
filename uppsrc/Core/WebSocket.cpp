@@ -74,7 +74,7 @@ WebSocket& WebSocket::Header(const char *id, const String& data)
 bool WebSocket::Connect(const String& url)
 {
 	const char *u = url;
-	bool ssl = memcmp(u, "wss", 3) == 0;
+	bool ssl = url.StartsWith("wss:") || url.StartsWith("https:"); // https in a redirect
 	const char *t = u;
 	while(*t && *t != '?')
 		if(*t++ == '/' && *t == '/') {
@@ -150,6 +150,9 @@ void WebSocket::StartConnect()
 	
 	LLOG("Connect issued");
 	
+	if(ssl)
+		socket->SSLServerNameIndication(Nvl(sni, host));
+
 	if(IsBlocking()) {
 		if(ssl) {
 			socket->StartSSL();

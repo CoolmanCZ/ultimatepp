@@ -81,7 +81,7 @@ public:
 struct SSLInfo {
 	String  cipher;
 	bool    cert_avail;
-	bool    cert_verified; // Peer verification not yet working - this is always false
+	bool    cert_verified; // the certificate of the peer passed the verification
 	String  cert_subject;
 	String  cert_issuer;
 	Date    cert_notbefore;
@@ -639,6 +639,7 @@ class WebSocket {
 	
 	String     uri;
 	String     host;
+	String     sni;
 	IpAddrInfo addrinfo;
 	bool       ssl;
 	String     request_headers;
@@ -714,7 +715,7 @@ class WebSocket {
 public:
 	WebSocket& NonBlocking(bool b = true)               { socket->Timeout(b ? 0 : Null); return *this; }
 
-	WebSocket&  SSLServerNameIndication(const String& name)   { socket->SSLServerNameIndication(name); return *this; }
+	WebSocket&  SSLServerNameIndication(const String& name)   { sni = name; return *this; }
 	
 	WebSocket&  Headers(const String& h)                { request_headers = h; return *this; }
 	WebSocket&  ClearHeaders()                          { return Headers(Null); }

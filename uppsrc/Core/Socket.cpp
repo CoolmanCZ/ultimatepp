@@ -934,6 +934,10 @@ bool Socket::StartSSL()
 		SetSockError("StartSSL", -1, "Socket is not connected");
 		return false;
 	}
+	if(ptr < end) { // received before the encryption, must not pass as a part of the encrypted data
+		SetSockError("StartSSL", -1, "Unexpected data before the SSL handshake");
+		return false;
+	}
 	ssl = (*CreateSSL)(*this);
 	if(!ssl->Start()) {
 		ssl.Clear();

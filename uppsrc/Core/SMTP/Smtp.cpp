@@ -21,38 +21,128 @@ void Smtp::TraceBody(bool b)
     Ini::Smtp_TraceBody = b;
 }
 
-static String GetDelimiter(const char *b, const char *e, String init)
+// Printable ASCII which no receiver decodes as an encoded word
+static bool IsPlainHeader(const String& s)
 {
-	static const char delimiters[] =
-		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"
-		"ghijklmnopqrstuvxyz()+/:?0123456"
-		"789abcdefghijklmnopqrstuvwxyzABC"
-		"DEFGHIJKLMNOPQRSTUVWXYZ012345678";
-
-	String out = init;
-	if(b == e)
-		return out;
-	if(IsNull(out))
-		out.Cat(delimiters[*b++ & 0x7F]);
-	int l = out.GetLength();
-	for(; b != e; b++)
-	{
-		b = (const char *)memchr(b, *out, e - b);
-		if(!b || e - b < l)
-			return out;
-		if(!memcmp(b, out, l))
-		{
-			if(e - b == l)
-				return out + '/';
-			out.Cat(delimiters[b[l] & 0x7F]);
-		}
-	}
-	return out;
+	for(int i = 0; i < s.GetCount(); i++)
+		if((byte)s[i] < ' ' || (byte)s[i] > 126)
+			return false;
+	return s.Find("=?") < 0;
 }
 
-static String GetDelimiter(String s, String init)
+// An end of line in an address would add a command or a header
+static void CheckAddress(const String& s)
 {
-	return GetDelimiter(s.Begin(), s.End(), init);
+	for(int i = 0; i < s.GetCount(); i++)
+		if((byte)s[i] < ' ' || (byte)s[i] == 127)
+			throw Exc("Invalid character in an e-mail address.");
+}
+
+static String QuotedString(const String& s)
+{
+	String r = "\"";
+	for(int i = 0; i < s.GetCount(); i++) {
+		if(s[i] == '\"' || s[i] == '\\')
+			r.Cat('\\');
+		r.Cat(s[i]);
+	}
+	r.Cat('\"');
+	return r;
+}
+
+// RFC 2231 form of a file name
+static String PercentEncode(const String& s)
+{
+	String r;
+	for(int i = 0; i < s.GetCount(); i++) {
+		byte c = s[i];
+		if(c < 128 && c && (IsAlNum(c) || strchr("!#$&+-.^_`|~", c)))
+			r.Cat(c);
+		else
+			r << '%' << FormatIntHexUpper(c, 2);
+	}
+	return r;
+}
+
+// Folds the header at its spaces to lines of 78 characters
+static void CatHeader(String& msg, const char *id, const String& value)
+{
+	const int maxlen = 78;
+	String line = String(id) + ": " + value;
+	auto CanFold = [&](int i) { // a line must not consist of spaces only
+		return line[i] == ' ' && i + 1 < line.GetCount() && line[i + 1] != ' ';
+	};
+	int start = 0;
+	while(line.GetCount() - start > maxlen) {
+		int q = start + maxlen;
+		while(q > start && !CanFold(q))
+			q--;
+		if(q == start) { // a longer word, fold after it
+			q = start + maxlen + 1;
+			while(q < line.GetCount() && !CanFold(q))
+				q++;
+			if(q >= line.GetCount())
+				break;
+		}
+		msg << line.Mid(start, q - start) << "\r\n";
+		start = q;
+	}
+	msg << line.Mid(start) << "\r\n";
+}
+
+// Lines end with CRLF, have at most 76 characters (with wrap) and never start with a dot
+static void CatQuotedPrintable(String& msg, const String& text, bool wrap)
+{
+	int len = 0;
+	for(const char *s = text.Begin(), *e = text.End(); s != e; s++) {
+		if(*s == '\r' && s[1] == '\n')
+			s++;
+		if(*s == '\n') {
+			msg.Cat("\r\n");
+			len = 0;
+			continue;
+		}
+		byte c = *s;
+		bool last = s + 1 == e || s[1] == '\n' || s[1] == '\r' && s[2] == '\n';
+		bool literal = c > ' ' && c < 127 && c != '=' || (c == ' ' || c == '\t') && !last;
+		if(wrap && len + (literal ? 1 : 3) > 75) {
+			msg.Cat("=\r\n");
+			len = 0;
+		}
+		if(literal && !(c == '.' && len == 0)) {
+			msg.Cat(c);
+			len++;
+		}
+		else {
+			msg << '=' << FormatIntHexUpper(c, 2);
+			len += 3;
+		}
+	}
+	if(len)
+		msg.Cat("\r\n");
+}
+
+// RFC 5321, 4.5.2: all lines end with CRLF and a dot at the start of a line is doubled, so
+// that the message cannot contain the line which ends it
+static String DotStuff(const String& msg)
+{
+	String r;
+	r.Reserve(msg.GetCount() + 100);
+	for(const char *s = msg.Begin(), *e = msg.End(); s < e;) {
+		const char *q = s;
+		while(q < e && *q != '\r' && *q != '\n')
+			q++;
+		if(*s == '.')
+			r.Cat('.');
+		r.Cat(s, int(q - s));
+		r.Cat("\r\n");
+		s = q;
+		if(s < e && *s == '\r') // CR without LF is an end of line too
+			s++;
+		if(s < e && *s == '\n')
+			s++;
+	}
+	return r;
 }
 
 String Smtp::GetDomainName()
@@ -79,6 +169,8 @@ ValueMap Smtp::GetExtensions()
 			// Get smtp service extensions.
 			auto e = NormalizeSpaces(TrimBoth(ss.GetLine().Mid(4)));
 			Vector<String> v = Split(e, ' ');
+			if(v.IsEmpty())
+				continue;
 			features.GetAdd(ToLower(v[0]));
 			for(auto i = 1; i < v.GetCount(); i++)
 				features(v[0]) << v[i];
@@ -166,7 +258,7 @@ void Smtp::StartTls()
 {
 	SendRecv("STARTTLS");
 	if(!ReplyIsSuccess() || !StartSSL())
-		throw Exc("Unable to init TLS session.");
+		throw Exc("Unable to init TLS session. " + GetErrorDesc());
 	LLOG("++ STARTTLS successful.");
 }
 
@@ -175,12 +267,14 @@ void Smtp::Authenticate()
 	if(!IsNull(auth_user)) {
 		SendRecv("AUTH LOGIN");
 		while(ReplyIsPending()){
-			auto param = Base64Decode(smtp_msg.GetIter(4), smtp_msg.End());
-			if(param == "Username:")
+			auto param = ToLower(Base64Decode(smtp_msg.GetIter(4), smtp_msg.End()));
+			if(param == "username:")
 				SendRecv(Base64Encode(auth_user));
 			else
-			if(param == "Password:")
+			if(param == "password:")
 				SendRecv(Base64Encode(auth_pwd));
+			else
+				throw Exc("Unknown prompt of the server in AUTH LOGIN.");
 		}
 		if(!ReplyIsSuccess())
 			throw Exc(smtp_msg);
@@ -200,11 +294,7 @@ void Smtp::SendMail(const String& msg_)
 	// Now send the actual e-mail.
 	SendRecv("DATA");
 	if(ReplyIsPending()) {
-		String msg = msg_;
-		if(msg.IsEmpty())
-			msg = GetMessage(true);
-		
-		SendRecv(msg + ".");
+		SendRecv((msg_.IsEmpty() ? GetMessage(true) : DotStuff(msg_)) + ".");
 		if(ReplyIsSuccess())
 			return;
 	}
@@ -230,14 +320,22 @@ static const char default_mime[] = "application/octet-stream";
 String Smtp::Encode(const String& text)
 {
 	String txt = ToCharset(CHARSET_UTF8, text);
-	String r = "=?UTF-8?Q?";
-	for(const char *s = txt; *s; s++) {
-		if((byte)*s < ' ' || (byte)*s > 127 || *s == '=' || *s == '?' || *s == ' ')
-			r << '=' << FormatIntHexUpper((byte)*s, 2);
-		else
-			r.Cat(*s);
+	if(IsPlainHeader(txt))
+		return txt;
+	// RFC 2047: a word has at most 75 characters and does not split a character of the text
+	String r;
+	for(int i = 0; i < txt.GetCount();) {
+		int limit = min(i + 36, txt.GetCount());
+		int end = limit;
+		while(end < txt.GetCount() && end > i && (txt[end] & 0xC0) == 0x80)
+			end--;
+		if(end == i) // not UTF-8
+			end = limit;
+		if(i)
+			r << ' ';
+		r << "=?UTF-8?B?" << Base64Encode(txt.Mid(i, end - i)) << "?=";
+		i = end;
 	}
-	r << "?=";
 	return r;
 }
 
@@ -292,7 +390,7 @@ String Smtp::FormatAddr(const String& addr, const String& name)
 {
 	String r;
 	if(name.GetCount())
-		r << "\"" << Encode(name) << "\" ";
+		r << (IsPlainHeader(name) ? QuotedString(name) : Encode(name)) << ' ';
 	r << '<' << addr << '>';
 	return r;
 }
@@ -310,51 +408,32 @@ bool Smtp::NoAdd(const char *id)
 
 String Smtp::GetMessage(bool chunks)
 {
-	String delimiter = "?";
-	for(int i = 0; i < body.GetCount(); i++)
-		delimiter = GetDelimiter(body[i], delimiter);
+	String delimiter = "=_" + AsString(Uuid::Create()); // "=_" is in no encoded text
 	bool alter = body.GetCount() > 1;
 	bool multi = !attachments.IsEmpty();
 
 	String msg;
 	if(!no_header) { // generate message header
-		if (sender != from) msg << "Sender: " << sender << "\r\n";
-		msg << "From: " << FormatAddr(from, from_name) << "\r\n";
-		static const AS as_list[] = { TO, CC, BCC };
-		static const char *as_name[] = { "To", "CC", "BCC" };
-		for(int a = 0; a < __countof(as_list); a++)
-		{
-			int pos = 0;
+		if(sender != from)
+			CatHeader(msg, "Sender", sender);
+		CatHeader(msg, "From", FormatAddr(from, from_name));
+		static const AS as_list[] = { TO, CC }; // BCC is only in the envelope
+		static const char *as_name[] = { "To", "CC" };
+		for(int a = 0; a < __countof(as_list); a++) {
+			String list;
 			for(int i = 0; i < as.GetCount(); i++)
 				if(as[i] == as_list[a])
-				{
-					if(pos && pos + to[i].GetLength() >= 70)
-					{
-						msg << "\r\n     ";
-						pos = 5;
-					}
-					else if(pos)
-					{
-						msg << ", ";
-						pos += 2;
-					}
-					else
-					{
-						msg << as_name[a] << ": ";
-						pos = (int)strlen(as_name[a]) + 2;
-					}
-					msg << FormatAddr(to[i], to_name[i]);
-				}
-			if(pos)
-				msg << "\r\n";
+					MergeWith(list, ", ", FormatAddr(to[i], to_name[i]));
+			if(list.GetCount())
+				CatHeader(msg, as_name[a], list);
 		}
 		if(!IsNull(subject) && NoAdd("Subject"))
-			msg << "Subject: " << Encode(subject) << "\r\n";
+			CatHeader(msg, "Subject", Encode(subject));
 		if(!IsNull(reply_to) && NoAdd("Reply-To"))
-			msg << "Reply-To: " << FormatAddr(reply_to, reply_to_name) << "\r\n";
+			CatHeader(msg, "Reply-To", FormatAddr(reply_to, reply_to_name));
 		if(NoAdd("Message-ID"))
-			msg << "Message-ID: <" << GetMessageID() << ">\r\n";
-		if(!IsNull(time_sent)) {
+			CatHeader(msg, "Message-ID", "<" + GetMessageID() + ">");
+		if(!IsNull(time_sent) && NoAdd("Date")) {
 			static const char *dayofweek[] =
 			{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 			static const char *month[] =
@@ -362,19 +441,23 @@ String Smtp::GetMessage(bool chunks)
 			msg << "Date: "
 				<< dayofweek[DayOfWeek(time_sent)] << ", "
 				<< (int)time_sent.day << ' ' << month[time_sent.month - 1] << ' ' << (int)time_sent.year
-				<< ' ' << Sprintf("%2d:%02d:%02d " + GetTimeZoneText(),
+				<< ' ' << Sprintf("%02d:%02d:%02d " + GetTimeZoneText(),
 				                  time_sent.hour, time_sent.minute, time_sent.second)
 				<< "\r\n";
 		}
-		if((multi || alter) && NoAdd("Content-Type"))
-			msg << "Content-Type: multipart/" << (alter ? "alternative" : "mixed")
-				<< "; boundary=\"" << delimiter << "\"\r\n"
-				"\r\n";
+		if(NoAdd("MIME-Version"))
+			msg << "MIME-Version: 1.0\r\n";
 		msg << add_header;
+		if(multi || alter) {
+			if(NoAdd("Content-Type"))
+				msg << "Content-Type: multipart/" << (alter ? "alternative" : "mixed")
+					<< ";\r\n boundary=\"" << delimiter << "\"\r\n";
+			msg << "\r\n";
+		}
 	}
 
 	for(int i = 0; i < body.GetCount(); i++) {
-		String t = body[i], m = mime[i];
+		String m = mime[i];
 		if(!no_header) {
 			if(multi || alter)
 				msg << "--" << delimiter << "\r\n";
@@ -385,36 +468,7 @@ String Smtp::GetMessage(bool chunks)
 		}
 		if(!no_header_sep)
 			msg << "\r\n";
-		bool begin = true;
-		for(const char *p = t.Begin(), *e = t.End(); p != e; p++)
-			if(*p >= 33 && *p <= 126 && *p != '=' && (*p != '.' || !begin)) {
-				msg.Cat(*p);
-				begin = false;
-			}
-			else if(*p == '.' && begin) {
-				msg.Cat("..");
-				begin = false;
-			}
-			else if(*p == ' ' && p + 1 != e && p[1] != '\r' && p[1] != '\n') {
-				msg.Cat(' ');
-				begin = false;
-			}
-			else if(*p == '\r')
-				;
-			else if(*p == '\n') {
-				msg.Cat("\r\n");
-				begin = true;
-			}
-			else {
-				static const char hex[] = "0123456789ABCDEF";
-				msg.Cat('=');
-				msg.Cat(hex[(*p >> 4) & 15]);
-				msg.Cat(hex[*p & 15]);
-				begin = false;
-			}
-
-		if(!begin)
-			msg.Cat("\r\n");
+		CatQuotedPrintable(msg, body[i], !no_header && !no_header_sep); // else the text can contain headers
 	}
 	for(int i = 0; i < attachments.GetCount(); i++) {
 		const Attachment& a = attachments[i];
@@ -426,13 +480,21 @@ String Smtp::GetMessage(bool chunks)
 		}
 		else
 			source.Create<StringStream>().Open(a.data);
-		msg << "--" << delimiter << "\r\n"
-			"Content-Type: " << a.mime << "; name=\"" << a.name << "\"\r\n"
-			"Content-Transfer-Encoding: base64\r\n"
-			"Content-Disposition: attachment; filename=\"" << a.name << "\"\r\n"
-			"\r\n";
+		String name = ToAscii(a.name);
+		for(int j = 0; j < name.GetCount(); j++)
+			if((byte)name[j] < ' ' || (byte)name[j] > 126)
+				name.Set(j, '_');
+		name = QuotedString(name);
+		String disposition = "attachment; filename=" + name;
+		if(!IsPlainHeader(a.name))
+			disposition << "; filename*=UTF-8''" << PercentEncode(ToCharset(CHARSET_UTF8, a.name));
+		msg << "--" << delimiter << "\r\n";
+		CatHeader(msg, "Content-Type", a.mime + "; name=" + name);
+		msg << "Content-Transfer-Encoding: base64\r\n";
+		CatHeader(msg, "Content-Disposition", disposition);
+		msg << "\r\n";
 
-		char buffer[54];
+		char buffer[57]; // a line of 76 characters
 		for(int c; (c = source -> Get(buffer, sizeof(buffer))) != 0;)
 		{
 			msg.Cat(Base64Encode(buffer, buffer + c));
@@ -464,6 +526,13 @@ bool Smtp::Send(const String& msg_)
 		if(to.IsEmpty())
 			throw Exc(t_("Recipient not set."));
 
+		CheckAddress(from);
+		CheckAddress(sender);
+		CheckAddress(reply_to);
+		for(const String& rcp : to)
+			CheckAddress(rcp);
+
+		SSLServerNameIndication(host); // the certificate of the server has to be issued for this name
 		if(!Connect(host, Nvl(port, starttls ? 587 : (ssl ? 465 : 25))))
 			throw Exc(Format("Cannot open socket %s:%d: %s", host, port, GetErrorDesc()));
 
@@ -471,23 +540,18 @@ bool Smtp::Send(const String& msg_)
 
 		if(ssl)
 			if(!StartSSL())
-				throw Exc("Unable to start SSL");
+				throw Exc("Unable to start SSL. " + GetErrorDesc());
 
 		// Receive initial message.
 		SendRecv(Null);
 
 		// Send HELO/EHLO command and query smtp service extensions.
-		if(SendHello()) {
-			auto ext = GetExtensions();
-			if(!ext.IsEmpty()) {
-				// Check services.
-				if(starttls) {
-					if(ext.Find("starttls") < 0)
-						throw Exc("STARTTLS is not supported by the server.");
-					StartTls();
-					SendHello();
-				}
-			}
+		bool ehlo = SendHello();
+		if(starttls) { // must never continue without the encryption
+			if(!ehlo || GetExtensions().Find("starttls") < 0)
+				throw Exc("STARTTLS is not supported by the server.");
+			StartTls();
+			SendHello();
 		}
 
 		// Everything is fine. Let us login now.
@@ -496,8 +560,14 @@ bool Smtp::Send(const String& msg_)
 		// Send mail.
 		SendMail(msg_);
 
-		// Close connection.
-		Quit();
+		// Close connection. The server has accepted the message, so a failure does not matter:
+		// reporting it would make the caller send the message again.
+		try {
+			Quit();
+		}
+		catch(Exc e) {
+			LLOG("-- QUIT: " << e);
+		}
 		return true;
 	}
 	catch(Exc e) {
@@ -513,10 +583,15 @@ Smtp& Smtp::New() {
 	as.Clear();
 	body.Clear();
 	mime.Clear();
+	attachments.Clear();
+	subject.Clear();
 	error.Clear();
 	add_header.Clear();
 	from.Clear();
+	from_name.Clear();
 	sender.Clear();
+	reply_to.Clear();
+	reply_to_name.Clear();
 	message_id = AsString(Uuid::Create());
 	return *this;
 }
