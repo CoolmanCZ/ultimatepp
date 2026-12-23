@@ -11,5 +11,32 @@ tags
 
 CMakeLists.txt
 ~
-.DS_Store
 
+/.cache/
+/.config/
+/.install/
+/.local/
+/.vscode/
+/bin/
+/cache/
+/cfg/
+/out/
+/UppHub/
+/vcpkg/
+/ports/openssl/
+/*.bm
+/*.missing
+/*.var
+/default_method
+/blitzbase
+/lastmain.cfg
+/main.lru
+/repo.cfg
+/setup-path*
+/theide*
+/theide.app
+/umk*
+/vcpkg.cache
+/web_search_engines.json
+
+.DS_Store

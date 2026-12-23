@@ -51,11 +51,15 @@ file in the project (Find File)]&]
 [s0;l224; [^topic`:`/`/ide`/app`/importext`$en`-us^ Importing external 
 libraries in source form]&]
 [s0;l224; &]
+[s0;l224; [^topic`:`/`/ide`/app`/AI`_en`-us^ AI Assistant]&]
+[s0;l224; &]
 [s0;l224; [^topic`:`/`/ide`/app`/PackageTemplates`$en`-us^ U`+`+ package/project 
 templates]&]
 [s0;l224; [^topic`:`/`/ide`/app`/upp`$en`-us^ U`+`+ package file description]&]
 [s0;l224;^topic`:`/`/ide`/app`/upp`$en`-us^ &]
 [s0;l224; [^topic`:`/`/ide`/app`/umk`$en`-us^ UMK `- command line builder]&]
+[s0;l224;%EN-GB [^topic`:`/`/ide`/app`/CrossComp2`_en`-gb^ Compiling 
+Windows programs on Linux]&]
 [s0;l224; [^topic`:`/`/ide`/app`/UppHub`_en`-us^ UppHub `- additional 
 packages from the Internet]&]
 [s0;l224; [^topic`:`/`/ide`/app`/CrossComp`$en`-gb^ Using TheIDE as 

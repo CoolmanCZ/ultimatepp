@@ -15,17 +15,19 @@ link(OSX !X11 !NOMM) "-framework Foundation -framework Cocoa -framework Carbon";
 
 pkg_config(POSIX !OSX) "freetype2 fontconfig";
 
-pkg_config(POSIX !OSX !VIRTUALGUI) "x11 xcb expat";
+pkg_config(POSIX !OSX !VIRTUALGUI !NO_FONTSYS) "x11 xcb expat";
 
-external_dependency(DPKG) libfreetype-dev;
+external_dependency(DPKG) "libfreetype-dev libfontconfig1-dev";
 
-external_dependency(DPKG) libfontconfig1-dev;
+external_dependency(DPKG !VIRTUALGUI) "libx11-dev libxcb1-dev libexpat1-dev";
 
-external_dependency(DPKG !VIRTUALGUI) libx11-dev;
+external_dependency(RPM) "freetype-devel fontconfig-devel";
 
-external_dependency(DPKG !VIRTUALGUI) libxcb1-dev;
+external_dependency(RPM !VIRTUALGUI) "libX11-devel libxcb-devel expat-devel";
 
-external_dependency(DPKG !VIRTUALGUI) libexpat1-dev;
+external_dependency(PACMAN) "freetype2 fontconfig";
+
+external_dependency(PACMAN !VIRTUALGUI) "libx11 libxcb expat";
 
 file
 	Draw.h options(BUILDER_OPTION) PCH,

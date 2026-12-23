@@ -1,0 +1,6 @@
+RichText/RichText.h: Defines rich-text objects, layout and pagination types, styles, positions, QTF parsing/serialization, HTML and PDF export, drawing helpers, and unit/zoom utilities for formatted documents.
+RichText/Para.h: Defines rich paragraphs with character and paragraph formatting, numbering, tabs, text/object/field parts, line layout and caching, plus painting, caret and position mapping, field evaluation, and zoom operations.
+RichText/Txt.h: Declares RichTxt, the document-body model for paragraph and table content, styles and formatting, text editing and iteration, headers/footers, spelling and fields, plus layout, pagination, painting, caret and position queries.
+RichText/Table.h: Defines rich-text cells and tables with formatting, spans, and embedded text; supports paginated layout and drawing, selection and caret navigation, hit-testing, validation, and row/column editing.
+RichText/Text.h: Extends rich text with managed styles, page layout and painting, headers and footers, cursor and selection support, formatting and editing, table operations, field evaluation, and clipboard integration.
+RichText/Diagram.h: Represents diagrams as positioned, styled items with shapes, text, images, and connectors; provides painting, sizing, hit-testing, geometry, blob management, and serialization for editing and display.

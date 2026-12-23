@@ -155,6 +155,8 @@ void Ide::IdeProcessEvents()
 
 void Ide::IdeSetRight(Ctrl& ctrl)
 {
+	while(right.GetFirstChild())
+		right.GetFirstChild()->Remove();
 	right.Add(ctrl.SizePos());
 	right_split.Zoom(-1);
 }
@@ -298,11 +300,11 @@ void Ide::SetupBars()
 {
 	ClearFrames();
 
-	int r = HorzLayoutZoom(170);
 #ifdef PLATFORM_COCOA
 	AddFrame(toolbar);
-	display.RightPos(4, r).VSizePos(2, 3);
+	display.RightPos(4, HorzLayoutZoom(250)).VSizePos(2, 3);
 #else
+	int r = HorzLayoutZoom(170);
 	int l = HorzLayoutZoom(350);
 
 	menubar.Transparent();
@@ -398,7 +400,10 @@ void Ide::DoDisplay()
 	if(!designer)
 		p = editor.GetColumnLine(editor.GetCursor64());
 	String s;
-	if(IsCustomTitleBar()) {
+#ifndef PLATFORM_MACOS
+	if(IsCustomTitleBar())
+#endif
+	{
 		s << "[g [";
 		if(editfile_isreadonly)
 			s << "@B";
@@ -415,6 +420,7 @@ void Ide::DoDisplay()
 				s << ",[@W$B  " << h - l << " ";
 		}
 	}
+#ifndef PLATFORM_MACOS
 	else {
 		if(!designer) {
 			s << "[g Ln " << p.y + 1 << ", Col " << p.x + 1;
@@ -424,6 +430,7 @@ void Ide::DoDisplay()
 				s << ", Sel " << h - l;
 		}
 	}
+#endif
 
 	display.Set(s);
 	if(IsExternalMode()) {
@@ -769,6 +776,36 @@ Ide::Ide()
 		if(ctrl == TheIde())
 			TheIde()->PaintTitlebarInfo(draw);
 	});
+
+	ai_list.Height(ai_list.GetStdSize().cy);
+	ai_new.SetLabel("New");
+	ai_new.SetImage(IdeImg::AI());
+	ai_new.Width(Zx(60));
+	ai_new << [this] { AINew(); };
+	ai_list.AddFrame(ai_new);
+	ai_list.Add(0, "");
+	ai_output_parent.SetFrame(ViewFrame());
+	ai_output_parent.AddFrame(ai_list);
+	ai_output_parent << ai_output.SizePos();
+	ai_list << [this] { AIList(); };
+	ai_splitter.Vert(ai_output_parent, ai_prompt);
+	ai_splitter.SetPos(9000);
+	ai_pane << ai_splitter.SizePos();
+	ai_output.Margins(DPI(2));
+	ai_prompt.NoProcessEnter();
+	ai_prompt.WhenEnter = [this] { AIPrompt(); };
+	ai_output.WhenLink = [this](const String& link) {
+		AILink(link);
+	};
+	ai_prompt << ai_animation.TopPos(0, DPI(30)).RightPos(0, DPI(30));
+	ai_prompt << ai_cancel.BottomPos(0, Zy(20)).RightPos(0, Zx(40));
+	ai_cancel << [this] {
+		ai_stop = true;
+	};
+	ai_cancel.SetLabel("Stop!");
+	ai_cancel.Hide();
+	ai_animation.Hide();
+	AINew();
 }
 
 Ide::~Ide()

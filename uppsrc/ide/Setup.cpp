@@ -286,6 +286,7 @@ void Ide::SetupFormat() {
 	WithSetupEditorLayout<ParentCtrl> edt;
 	WithSetupIdeLayout<ParentCtrl> ide;
 	WithSetupAssistLayout<ParentCtrl> assist;
+	WithSetupAILayout<ParentCtrl> ai;
 	WebSearchTab web_search;
 	edt.lineends
 		.Add(LF, "LF")
@@ -311,6 +312,7 @@ void Ide::SetupFormat() {
 	dlg.Add(assist, "Assist");
 	dlg.Add(ide, "IDE");
 	dlg.Add(web_search, "Web search");
+	dlg.Add(ai, "AI");
 	dlg.WhenClose = dlg.Acceptor(IDEXIT);
 
 #ifdef PLATFORM_WIN32
@@ -369,6 +371,33 @@ void Ide::SetupFormat() {
 	DlSpellerLangs(edt.spellcheck_comments);
 	
 	web_search.Load();
+	ai.chatgpt_link.SetImage(IdeImg::Go_forward());
+	ai.chatgpt_link << [] {
+		LaunchWebBrowser("https://platform.openai.com/home");
+	};
+	ai.gemini_link.SetImage(IdeImg::Go_forward());
+	ai.gemini_link << [] {
+		LaunchWebBrowser("https://aistudio.google.com/api-keys");
+	};
+	auto SyncAITokenTotals = [&] {
+		ai.chatgpt_cached.SetText(AsString(ai_total_chatgpt_cached));
+		ai.chatgpt_input.SetText(AsString(ai_total_chatgpt_input));
+		ai.chatgpt_output.SetText(AsString(ai_total_chatgpt_output));
+		ai.chatgpt_reasoning.SetText(AsString(ai_total_chatgpt_reasoning));
+		ai.gemini_cached.SetText(AsString(ai_total_gemini_cached));
+		ai.gemini_input.SetText(AsString(ai_total_gemini_input));
+		ai.gemini_output.SetText(AsString(ai_total_gemini_output));
+		ai.gemini_reasoning.SetText(AsString(ai_total_gemini_reasoning));
+	};
+	SyncAITokenTotals();
+	ai.reset_tokens << [&] {
+		ai_total_chatgpt_cached = ai_total_chatgpt_input = 0;
+		ai_total_chatgpt_output = ai_total_chatgpt_reasoning = 0;
+		ai_total_gemini_cached = ai_total_gemini_input = 0;
+		ai_total_gemini_output = ai_total_gemini_reasoning = 0;
+		SyncAITokenTotals();
+	};
+
 	
 	assist.std_cpp.Add(14, "C++ 14")
 	              .Add(17, "C++ 17")
@@ -468,8 +497,29 @@ void Ide::SetupFormat() {
 		(ide.show_basic_hints, show_basic_hints)
 		(ide.valgrind, valgrind_options)
 		(ide.update_icon, macos_update_icon)
+		
+		(ai.chatgpt_key, chatgpt_key)
+		(ai.gemini_key, gemini_key)
+		(ai.model_provider, ai_model_provider)
+		(ai.model, ai_model)
+		(ai.diagnostics, ai_diagnostics)
 	;
-	
+	auto SyncAIModelList = [&] {
+		ai.model.ClearList();
+		bool found = false;
+		bool gemini = ~ai.model_provider == GEMINI;
+		for(String name :
+			Split(gemini ? "gemini-3.5-flash-lite;gemini-3.6-flash;gemini-3.8-flash;gemini-4-hydrogen;gemini-4-neon;gemini-4-carbon"
+			             : "gpt-6-luna;gpt-6.1-terra;gpt-6.2-sol;gpt-6.3-astra", ';')) {
+			ai.model.AddList(name);
+			if(~ai.model == name)
+				found = true;
+		}
+		if(!found)
+			ai.model <<= gemini ? "gemini-3.8-flash" : "gpt-6-luna";
+	};
+	SyncAIModelList();
+
 #ifdef PLATFORM_WIN32
 	extern bool no_vcpkg_install;
 	rtvr(ide.no_vcpkg_install, no_vcpkg_install);
@@ -494,6 +544,8 @@ void Ide::SetupFormat() {
 	hlt.hl_restore <<= dlg.Breaker(333);
 	hlt.hl_restore_white <<= dlg.Breaker(334);
 	hlt.hl_restore_dark <<= dlg.Breaker(335);
+
+	ai.model_provider << [&] { SyncAIModelList(); }; // needs to be after rtvr <<=
 	
 	for(auto sk : GetAllChSkins())
 		ide.chstyle.Add(ide.chstyle.GetCount(), sk.b);
@@ -518,7 +570,7 @@ void Ide::SetupFormat() {
 		f1.Set(def.font1);
 		f2.Set(def.font2);
 	};
-
+	
 	for(;;) {
 		int c = dlg.Run();
 

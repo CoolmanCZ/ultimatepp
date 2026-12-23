@@ -1,3 +1,7 @@
+TOPIC("AI_en-us")
+#include "AI_en-us.tppi"
+END_TOPIC
+
 TOPIC("About_en-us")
 #include "About_en-us.tppi"
 END_TOPIC
@@ -40,6 +44,10 @@ END_TOPIC
 
 TOPIC("Contact_en-us")
 #include "Contact_en-us.tppi"
+END_TOPIC
+
+TOPIC("CrossComp2_en-gb")
+#include "CrossComp2_en-gb.tppi"
 END_TOPIC
 
 TOPIC("CrossComp_en-gb")

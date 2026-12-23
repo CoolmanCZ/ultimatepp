@@ -174,7 +174,7 @@ void Ide::EditSpecial(Bar& menu)
 	menu.Add(AK_COPYWORD, THISBACK(CopyWord))
 	    .Help("Copy the current identifier to the clipboard");
 	menu.Add(AK_COPYRICH, [this] { CopyRich(); })
-	    .Help("Copy selection as syntax highlithed richtext");
+	    .Help("Copy selection as syntax highlighted richtext");
 	menu.Add(b, AK_DUPLICATEIT, THISBACK(Duplicate))
 	    .Help("Duplicate the current line");
 	menu.Add(b && editor.IsSelection(), AK_TOUPPER, THISBACK(TextToUpper))
@@ -584,6 +584,7 @@ void Ide::Project(Bar& menu)
 		menu.AddMenu(AK_MAINCONFIG, IdeImg::main_package(), THISBACK(MainConfig))
 			.Help("Configuring compiler, operating system, output application parameters, custom flags");
 		menu.Add("Install missing external dependencies..", [this] { SyncExternalDependencies(true, true); });
+		menu.Add("Show external dependencies..", [] { ShowExternalDependencies(); });
 		menu.MenuSeparator();
 		menu.AddMenu(AK_SYNCT, IdeImg::Language(), THISBACK1(SyncT, 0))
 		    .Help("Synchronize all language translation files of current workspace");
@@ -1105,6 +1106,53 @@ void Ide::MainMenu(Bar& menu)
 	}
 	menu.Add("Assist", THISBACK(BrowseMenu))
 		.Help("Informations, code browsing and assistance");
+	menu.Sub("AI", [this](Bar& bar) {
+		bar.Add(!designer, AK_AI, IdeImg::AI(), [this] { AIChat(); });
+		bar.Add("Create AI summaries", [this] { AISummary(); });
+		bar.Add("Summarize resource directory...", [this] { AIResourceSummary(); });
+		bar.Add(GetAIPreferencesPath().GetCount(), "AI Programming preferences...", [this] { AIPreferences(); });
+		String pkg = GetActivePackage();
+		if(pkg.GetCount() && *pkg != '<') {
+			String summaries = SourcePath(pkg, "ai/summary.ai.txt");
+			bar.Add(FileExists(summaries), "Show header summary file of " + pkg,
+			        [this, summaries] { EditFile(summaries); });
+		}
+		if(ai_diagnostics)
+			bar.Sub("Diagnostic", [this](Bar& menu) {
+				menu.Add("Show AILog in AI output", [this] {
+					ai_log_to_output = !ai_log_to_output;
+				}).Check(ai_log_to_output);
+				auto AddMenuFile = [&](const char *text, const char *file) {
+					menu.Add(text, [=] { EditFile(CacheFile(file)); });
+				};
+				auto AddGeneratedFile = [&](const char *text, const char *file, String content) {
+					menu.Add(text, [this, text, file, content] {
+						String path = CacheFile(file);
+						Upp::SaveFile(path, content);
+						EditFile(path);
+					});
+				};
+				AddGeneratedFile("Instructions", "last_ai_instructions", GetAIInstructions());
+				AddGeneratedFile("Source file map", "last_ai_file_map", GetAIFileMap());
+				AddGeneratedFile("Header summaries", "last_ai_summaries", GetAISummaries());
+				AddMenuFile("Last request", "last_ai_request");
+				AddMenuFile("Last result (Markdown)", "last_ai_result.md");
+				AddMenuFile("Last result (QTF before links)", "last_ai_result_qtf0");
+				AddMenuFile("Last result (QTF)", "last_ai_result_qtf");
+				menu.Add("Reapply results", [this] {
+					String raw = LoadFile(CacheFile("last_ai_result.md"));
+					if(raw.IsVoid()) {
+						Exclamation("No saved AI result to reapply");
+						return;
+					}
+					if(!ai_pane.GetParent())
+						AIPane();
+					ai_result = raw;
+					AIAppendOutput(AIResult());
+					SaveAIChat();
+				});
+			});
+	});
 	menu.Add("Setup", THISBACK(Setup))
 		.Help("Paths, editor settings, connection to remote host");
 	menu.Add("Help", THISBACK(HelpMenu))
@@ -1148,8 +1196,9 @@ void Ide::MainTool(Bar& bar)
 	}
 	HelpMenu(bar);
 #ifdef PLATFORM_COCOA
+	bar.Add(display_main, HorzLayoutZoom(90));
 	bar.GapRight();
-	bar.Add(display, HorzLayoutZoom(170));
+	bar.Add(display, HorzLayoutZoom(250));
 #endif
 }
 
@@ -1181,6 +1230,7 @@ void Ide::SetBar()
 
 void Ide::SetMenuBar()
 {
+	menubar.NoAccelerators();
 #ifdef PLATFORM_COCOA
 	SetMainMenu(THISBACK(MainMenu));
 	menubar.Hide();
@@ -1204,16 +1254,7 @@ void Ide::EditorMenu(Bar& bar)
 	OnlineSearchMenu(bar);
     bar.Add(IsClipboardAvailableText() && (editor.IsSelection() || editor.GetLength() < 1024*1024),
             "Compare with clipboard..", IdeImg::DiffClip(), [this]() {
-        DiffDlg& dlg = CreateNewWindow<DiffDlg>();
-        dlg.diff.left.RemoveFrame(dlg.p);
-        String left = ReadClipboardText();
-        String right = editor.IsSelection() ? editor.GetSelection() : editor.Get();
-        dlg.diff.Set(left, right);
-        dlg.diff.indent <<= false;
-        dlg.diff.indent << [=, &dlg] { dlg.diff.Set(left, right); };
-		dlg.Title("Compare with clipboard");
-		dlg.Icon(IdeImg::DiffClip());
-        dlg.OpenMain();
+                CompareWithClipboard();
     });
 	bar.MenuSeparator();
 	editor.StdBar(bar);

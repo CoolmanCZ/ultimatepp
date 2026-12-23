@@ -1,0 +1,14 @@
+{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.7",
+	"components": [],
+	"dependencies": [
+		{
+			"ref": "ultimatepp/ide/clang",
+			"dependsOn": [
+				"org.llvm.llvm-project",
+				"org.mingw.w64"
+			]
+		}
+	]
+}
